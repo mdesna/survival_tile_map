@@ -1,0 +1,50 @@
+[gd_scene format=3 uid="uid://b2i01nwjlxw5l"]
+
+[ext_resource type="PackedScene" uid="uid://48ggq0ava5n1" path="res://scenes/board.tscn" id="1_u1084"]
+[ext_resource type="Texture2D" uid="uid://besulpv41wkha" path="res://tiles/tiles_atlas_24_clean.png" id="2_u1084"]
+
+[sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_2jkf1"]
+texture = ExtResource("2_u1084")
+texture_region_size = Vector2i(24, 24)
+0:0/0 = 0
+1:0/0 = 0
+2:0/0 = 0
+3:0/0 = 0
+
+[sub_resource type="TileSet" id="TileSet_niu1m"]
+sources/0 = SubResource("TileSetAtlasSource_2jkf1")
+
+[sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_otrhc"]
+texture = ExtResource("2_u1084")
+texture_region_size = Vector2i(24, 24)
+0:0/0 = 0
+1:0/0 = 0
+2:0/0 = 0
+3:0/0 = 0
+
+[sub_resource type="TileSet" id="TileSet_aui1a"]
+sources/0 = SubResource("TileSetAtlasSource_otrhc")
+
+[sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_r26dv"]
+texture = ExtResource("2_u1084")
+texture_region_size = Vector2i(24, 24)
+0:0/0 = 0
+1:0/0 = 0
+2:0/0 = 0
+3:0/0 = 0
+
+[sub_resource type="TileSet" id="TileSet_sxfb1"]
+sources/0 = SubResource("TileSetAtlasSource_r26dv")
+
+[node name="Main_tile_map" type="Node2D" unique_id=1436612941]
+
+[node name="Board" parent="." unique_id=620228624 instance=ExtResource("1_u1084")]
+
+[node name="GroundLayer" type="TileMapLayer" parent="Board" unique_id=1720474465]
+tile_set = SubResource("TileSet_niu1m")
+
+[node name="StoneLayer" type="TileMapLayer" parent="Board" unique_id=1512580953]
+tile_set = SubResource("TileSet_aui1a")
+
+[node name="ObstacleLayer" type="TileMapLayer" parent="Board" unique_id=699586201]
+tile_set = SubResource("TileSet_sxfb1")

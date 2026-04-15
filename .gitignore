@@ -1,0 +1,18 @@
+# Godot 4+ generated data
+.godot/
+
+# Export/build folders
+/android/
+/build/
+/bin/
+
+# Mono/C# artifacts (safe even if project is GDScript-only)
+/.mono/
+/data_*/
+*.csproj
+*.sln
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
