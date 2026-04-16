@@ -67,8 +67,9 @@ class HavchikLayer:
 			var hunger_seconds: int = int(havchik["hunger_seconds"])
 			var birth_order: int = int(havchik["birth_order"])
 			var alive: bool = bool(havchik["alive"])
+			var is_crowned: bool = bool(havchik.get("is_crowned", false))
 
-			var body_color: Color = board._get_havchik_color(hunger_seconds, alive)
+			var body_color: Color = board._get_havchik_color(hunger_seconds, alive, is_crowned)
 			var last_dir: Vector2i = havchik["last_dir"]
 			var facing_angle: float = board._dir_to_angle(last_dir)
 			var mouth_open: float = board._get_havchik_mouth_angle(havchik)
@@ -84,6 +85,9 @@ class HavchikLayer:
 				PackedVector2Array([center, p1, p2]),
 				board.GROUND_COLOR
 			)
+
+			if is_crowned and alive:
+				_draw_crown_badge(center)
 
 			if birth_order == board.selected_havchik_birth_order and alive:
 				draw_arc(center, board.HAVCHIK_RADIUS + 3.0, 0.0, TAU, 36, board.FOCUS_COLOR, 2.0)
@@ -117,6 +121,36 @@ class HavchikLayer:
 				Color.RED
 			)
 
+	func _draw_crown_badge(center: Vector2) -> void:
+		var badge_radius: float = board.HAVCHIK_RADIUS * 0.42
+		var badge_color: Color = Color(1.0, 0.9, 0.22)
+		var crown_color: Color = Color(0.55, 0.36, 0.08)
+
+		draw_circle(center, badge_radius, badge_color)
+		draw_arc(center, badge_radius, 0.0, TAU, 24, Color.BLACK, 1.0)
+
+		var top_y: float = center.y - badge_radius * 0.44
+		var peak_y: float = center.y - badge_radius * 0.84
+		var base_y: float = center.y + badge_radius * 0.56
+		var left_x: float = center.x - badge_radius * 0.78
+		var right_x: float = center.x + badge_radius * 0.78
+		var left_peak_x: float = center.x - badge_radius * 0.42
+		var right_peak_x: float = center.x + badge_radius * 0.42
+
+		draw_colored_polygon(
+			PackedVector2Array([
+				Vector2(left_x, top_y),
+				Vector2(left_peak_x, peak_y),
+				Vector2(center.x, top_y - badge_radius * 0.25),
+				Vector2(right_peak_x, peak_y),
+				Vector2(right_x, top_y),
+				Vector2(right_x, base_y),
+				Vector2(left_x, base_y)
+			]),
+			crown_color
+		)
+		draw_line(Vector2(left_x, base_y), Vector2(right_x, base_y), Color.BLACK, 1.0)
+
 
 const TILE_PIXEL_SIZE: int = 24
 const CELL_SIZE: int = 24
@@ -130,7 +164,10 @@ const OBSTACLE_ATLAS: Vector2i = Vector2i(2, 0)
 const DEFAULT_STONE_WAVE_DELAY: int = 5
 const DEFAULT_HAVCHIK_LIFE_SECONDS: int = 40
 const HAVCHIK_DEAD_VISIBLE_TIME: int = 1
-const HAVCHIK_BIRTH_DELAY: int = 20
+const HAVCHIK_BIRTH_DELAY: int = 15
+const ALLOW_HAVCHIK_BIRTH_ON_STONE: bool = true
+const ALLOW_STONE_SPAWN_BEHIND_OBSTACLE: bool = true
+const STONE_SPAWN_MAX_DISTANCE: int = 2
 const HAVCHIK_INITIAL_AUTO_SEARCH_DELAY: int = 3
 const AUTO_TARGET_CANDIDATE_LIMIT: int = 8
 const AUTO_PATH_ATTEMPT_LIMIT: int = 12
@@ -152,7 +189,7 @@ const SCORE_PANEL_WIDTH: int = 220
 const SCORE_PANEL_HEIGHT: int = 180
 const SCORE_PANEL_GAP: int = 20
 const RECORD_PANEL_WIDTH: int = 220
-const RECORD_PANEL_HEIGHT: int = 140
+const RECORD_PANEL_HEIGHT: int = 165
 const RECORD_PANEL_GAP: int = 20
 
 const NEIGHBOR_OFFSETS: Array[Vector2i] = [
@@ -229,6 +266,7 @@ var records_title_label: Label
 var record_1_label: Label
 var record_2_label: Label
 var record_3_label: Label
+var records_max_label: Label
 
 var current_level: int = LEVEL_1_ID
 var current_score: int = 0
@@ -238,6 +276,7 @@ var max_havchiks_hold_seconds: int = 0
 var max_havchik_time_value: int = 0
 var game_over_reason: String = ""
 var records_history: Array[Dictionary] = []
+var crowned_havchik_birth_order: int = -1
 
 func _normalize_tile_layers() -> void:
 	if ground_layer.tile_set == null:
@@ -349,6 +388,9 @@ func _ensure_ui() -> void:
 	record_3_label = Label.new()
 	records_vbox.add_child(record_3_label)
 
+	records_max_label = Label.new()
+	records_vbox.add_child(records_max_label)
+
 	setup_panel = PanelContainer.new()
 	setup_panel.visible = false
 	ui_layer.add_child(setup_panel)
@@ -429,9 +471,10 @@ func _sync_layout() -> void:
 		score_panel.size = Vector2(SCORE_PANEL_WIDTH, SCORE_PANEL_HEIGHT)
 
 	if records_panel != null:
+		var records_top_y: float = max(80.0, position.y + 40.0)
 		records_panel.position = Vector2(
 			max(20.0, position.x - RECORD_PANEL_WIDTH - RECORD_PANEL_GAP),
-			max(20.0, position.y)
+			records_top_y
 		)
 		records_panel.size = Vector2(RECORD_PANEL_WIDTH, RECORD_PANEL_HEIGHT)
 
@@ -529,6 +572,7 @@ func _reset_game_state() -> void:
 	havchik_index_by_birth.clear()
 	havchik_cells.clear()
 	next_havchik_birth_order = 0
+	crowned_havchik_birth_order = -1
 	selected_havchik_birth_order = -1
 	obstacle_drag_active = false
 	obstacle_drag_start_cell = Vector2i(-1, -1)
@@ -666,10 +710,18 @@ func _spawn_stone_wave() -> void:
 		if empty_neighbors.is_empty():
 			continue
 
-		var random_index: int = rng.randi_range(0, empty_neighbors.size() - 1)
-		var target_cell: Vector2i = empty_neighbors[random_index]
+		var shuffled_neighbors: Array = empty_neighbors.duplicate()
+		shuffled_neighbors.shuffle()
+		var target_cell: Vector2i = Vector2i(-1, -1)
 
-		if claimed_cells.has(target_cell):
+		for candidate_any in shuffled_neighbors:
+			var candidate: Vector2i = candidate_any
+			if claimed_cells.has(candidate):
+				continue
+			target_cell = candidate
+			break
+
+		if target_cell == Vector2i(-1, -1):
 			continue
 
 		claimed_cells[target_cell] = true
@@ -685,6 +737,8 @@ func _spawn_stone_wave() -> void:
 			continue
 
 		var target_cell: Vector2i = planned_targets[parent_birth_order]
+		if not _is_free_for_stone_spawn(target_cell):
+			continue
 		var parent_index: int = int(stone_index_by_birth[parent_birth_order])
 		var parent: Dictionary = stones[parent_index]
 
@@ -707,25 +761,56 @@ func _make_stone_child_id(parent: Dictionary) -> String:
 
 func _get_empty_neighbors_for_stone(cell: Vector2i) -> Array[Vector2i]:
 	var result: Array[Vector2i] = []
+	var seen: Dictionary = {}
 
 	for offset in NEIGHBOR_OFFSETS:
-		var neighbor: Vector2i = cell + offset
-
-		if not _is_inside_board(neighbor):
+		var candidate: Vector2i = _find_stone_spawn_candidate_in_direction(cell, offset)
+		if candidate == Vector2i(-1, -1):
 			continue
-		if stone_cells.has(neighbor):
+		if seen.has(candidate):
 			continue
-		if havchik_cells.has(neighbor):
-			continue
-		if obstacle_cells.has(neighbor):
-			continue
-
-		result.append(neighbor)
+		result.append(candidate)
+		seen[candidate] = true
 
 	return result
 
 
-func _find_best_adjacent_stone(cell: Vector2i) -> Vector2i:
+func _find_stone_spawn_candidate_in_direction(origin_cell: Vector2i, direction: Vector2i) -> Vector2i:
+	var step_1: Vector2i = origin_cell + direction
+
+	if not _is_inside_board(step_1):
+		return Vector2i(-1, -1)
+	if _is_free_for_stone_spawn(step_1):
+		return step_1
+	if not ALLOW_STONE_SPAWN_BEHIND_OBSTACLE:
+		return Vector2i(-1, -1)
+	if not _can_skip_first_cell_for_stone_spawn(step_1):
+		return Vector2i(-1, -1)
+	if STONE_SPAWN_MAX_DISTANCE < 2:
+		return Vector2i(-1, -1)
+
+	var step_2: Vector2i = origin_cell + direction * 2
+	if not _is_inside_board(step_2):
+		return Vector2i(-1, -1)
+	if _is_free_for_stone_spawn(step_2):
+		return step_2
+
+	return Vector2i(-1, -1)
+
+
+func _is_free_for_stone_spawn(cell: Vector2i) -> bool:
+	return (
+		not stone_cells.has(cell)
+		and not havchik_cells.has(cell)
+		and not obstacle_cells.has(cell)
+	)
+
+
+func _can_skip_first_cell_for_stone_spawn(cell: Vector2i) -> bool:
+	return obstacle_cells.has(cell) or havchik_cells.has(cell)
+
+
+func _find_best_adjacent_stone(cell: Vector2i, moving_havchik_birth_order: int) -> Vector2i:
 	var best_cell: Vector2i = Vector2i(-1, -1)
 	var best_birth_order: int = 999999999
 
@@ -735,6 +820,8 @@ func _find_best_adjacent_stone(cell: Vector2i) -> Vector2i:
 		if not _is_inside_board(neighbor):
 			continue
 		if not stone_cells.has(neighbor):
+			continue
+		if havchik_cells.has(neighbor) and int(havchik_cells[neighbor]) != moving_havchik_birth_order:
 			continue
 
 		var stone_birth_order: int = int(stone_cells[neighbor])
@@ -937,10 +1024,11 @@ func _add_initial_havchik() -> void:
 	if stone_cells.has(start_cell) or havchik_cells.has(start_cell) or obstacle_cells.has(start_cell):
 		start_cell = _find_first_free_cell()
 
-	_create_havchik(start_cell, "H1_0")
+	_create_havchik(start_cell, "H1_0", true)
+	crowned_havchik_birth_order = 0
 
 
-func _create_havchik(cell: Vector2i, havchik_id: String) -> void:
+func _create_havchik(cell: Vector2i, havchik_id: String, is_crowned: bool = false) -> void:
 	var havchik := {
 		"cell": cell,
 		"id": havchik_id,
@@ -958,7 +1046,8 @@ func _create_havchik(cell: Vector2i, havchik_id: String) -> void:
 		"dead_seconds": 0,
 		"removed": false,
 		"movement_mode": "idle",
-		"next_auto_search_time": 0
+		"next_auto_search_time": 0,
+		"is_crowned": is_crowned
 	}
 
 	var index: int = havchiks.size()
@@ -984,6 +1073,12 @@ func _process_havchiks_for_one_second() -> void:
 		var ate_this_tick: bool = false
 		havchik["age_seconds"] = int(havchik["age_seconds"]) + 1
 
+		# If a havchik is standing on a stone (possible in test mode), eat it immediately.
+		var standing_cell: Vector2i = havchik["cell"]
+		if stone_cells.has(standing_cell):
+			_remove_stone_at_cell(standing_cell)
+			ate_this_tick = true
+
 		var required_auto_delay: int = 0
 		if int(havchik["birth_order"]) == 0:
 			required_auto_delay = HAVCHIK_INITIAL_AUTO_SEARCH_DELAY
@@ -1006,7 +1101,10 @@ func _process_havchiks_for_one_second() -> void:
 			var adjacent_stone: Vector2i = Vector2i(-1, -1)
 
 			if not manual_active:
-				adjacent_stone = _find_best_adjacent_stone(havchik["cell"])
+				adjacent_stone = _find_best_adjacent_stone(
+					havchik["cell"],
+					int(havchik["birth_order"])
+				)
 				if adjacent_stone != Vector2i(-1, -1):
 					havchik["path"] = [adjacent_stone]
 					havchik["has_target"] = true
@@ -1230,7 +1328,7 @@ func _get_empty_neighbors_for_havchik_birth(cell: Vector2i) -> Array[Vector2i]:
 
 		if not _is_inside_board(neighbor):
 			continue
-		if stone_cells.has(neighbor):
+		if not ALLOW_HAVCHIK_BIRTH_ON_STONE and stone_cells.has(neighbor):
 			continue
 		if havchik_cells.has(neighbor):
 			continue
@@ -1286,6 +1384,8 @@ func _recalculate_score(track_time: bool = false) -> void:
 
 
 func _get_level_finish_reason() -> String:
+	if not _is_crowned_havchik_alive():
+		return "crowned havchik died"
 	if _count_alive_stones() == 0:
 		return "no stones left"
 	if _count_alive_havchiks() == 0:
@@ -1333,6 +1433,7 @@ func _refresh_score_ui() -> void:
 		record_1_label.text = "1) " + _history_record_text(0)
 		record_2_label.text = "2) " + _history_record_text(1)
 		record_3_label.text = "3) " + _history_record_text(2)
+		records_max_label.text = "Best Hav*T: " + str(_get_records_max_value())
 
 	if setup_panel != null and setup_panel.visible:
 		status_label.text = "Status: setup"
@@ -1358,9 +1459,33 @@ func _add_record_entry() -> void:
 		"timestamp": Time.get_datetime_string_from_system(),
 		"max_hav": max_havchiks_reached,
 		"hold_seconds": max_havchiks_hold_seconds,
-		"hav_time_value": max_havchik_time_value
+		"hav_time_value": max_havchik_time_value,
+		"hav_life_seconds": applied_havchik_life_seconds,
+		"stone_wave_delay": applied_stone_wave_delay,
+		"game_duration_seconds": simulation_time
 	}
 	records_history.insert(0, entry)
+
+
+func _is_crowned_havchik_alive() -> bool:
+	if crowned_havchik_birth_order < 0:
+		return false
+	if not havchik_index_by_birth.has(crowned_havchik_birth_order):
+		return false
+
+	var index: int = int(havchik_index_by_birth[crowned_havchik_birth_order])
+	if index < 0 or index >= havchiks.size():
+		return false
+
+	var havchik: Dictionary = havchiks[index]
+	return bool(havchik.get("alive", false))
+
+
+func _get_records_max_value() -> int:
+	var best_value: int = 0
+	for entry in records_history:
+		best_value = max(best_value, int(entry.get("hav_time_value", 0)))
+	return best_value
 
 
 func _load_records_history() -> void:
@@ -1392,7 +1517,10 @@ func _load_records_history() -> void:
 			"timestamp": parts[0],
 			"max_hav": int(parts[1]),
 			"hold_seconds": int(parts[2]),
-			"hav_time_value": int(parts[3])
+			"hav_time_value": int(parts[3]),
+			"hav_life_seconds": int(parts[4]) if parts.size() >= 5 else 0,
+			"stone_wave_delay": int(parts[5]) if parts.size() >= 6 else 0,
+			"game_duration_seconds": int(parts[6]) if parts.size() >= 7 else 0
 		}
 		records_history.append(entry)
 
@@ -1408,11 +1536,14 @@ func _write_records_to_path(path: String) -> bool:
 		return false
 
 	for entry in records_history:
-		var line: String = "%s\t%d\t%d\t%d" % [
+		var line: String = "%s\t%d\t%d\t%d\t%d\t%d\t%d" % [
 			str(entry.get("timestamp", "")),
 			int(entry.get("max_hav", 0)),
 			int(entry.get("hold_seconds", 0)),
-			int(entry.get("hav_time_value", 0))
+			int(entry.get("hav_time_value", 0)),
+			int(entry.get("hav_life_seconds", 0)),
+			int(entry.get("stone_wave_delay", 0)),
+			int(entry.get("game_duration_seconds", 0))
 		]
 		file.store_line(line)
 
@@ -1713,17 +1844,21 @@ func _get_havchik_brown_threshold() -> int:
 	return max(_get_havchik_red_threshold() + 1, int(round(applied_havchik_life_seconds * 0.75)))
 
 
-func _get_havchik_color(hunger_seconds: int, alive: bool) -> Color:
+func _get_havchik_color(hunger_seconds: int, alive: bool, is_crowned: bool = false) -> Color:
 	if not alive:
 		return Color.BLACK
 
+	var base_color: Color = Color(1.0, 0.9, 0.1)
 	if hunger_seconds >= _get_havchik_brown_threshold():
-		return Color(0.45, 0.28, 0.12)
+		base_color = Color(0.45, 0.28, 0.12)
+	elif hunger_seconds >= _get_havchik_red_threshold():
+		base_color = Color(0.9, 0.2, 0.15)
 
-	if hunger_seconds >= _get_havchik_red_threshold():
-		return Color(0.9, 0.2, 0.15)
+	if is_crowned:
+		var crown_tint: Color = Color(1.0, 0.92, 0.35)
+		return base_color.lerp(crown_tint, 0.2)
 
-	return Color(1.0, 0.9, 0.1)
+	return base_color
 
 
 func _get_havchik_mouth_angle(havchik: Dictionary) -> float:
